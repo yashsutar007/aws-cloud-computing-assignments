@@ -1436,3 +1436,224 @@ The practical used Single-AZ deployment and one-day backup retention. These diff
 - [Connecting to a MySQL DB Instance from a MySQL Client](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/USER_ConnectToInstance.html)
 - [Monitoring Amazon RDS](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/MonitoringOverview.html)
 - [EC2 Instance Connect](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/connect-linux-inst-eic.html)
+
+
+# Assignment 11 - Docker Containerization on AWS EC2
+
+## Overview
+This assignment demonstrates containerizing a Node.js and Express web application on an Ubuntu Amazon EC2 instance, publishing the image to Docker Hub, and deploying a multi-container Node.js + MySQL 8.4 stack with Docker Compose, a custom bridge network, health checks, and persistent storage.
+
+The lab was deployed in the AWS Asia Pacific (Mumbai) Region (`ap-south-1`). Because the home network repeatedly blocked direct SSH and browser-based EC2 Instance Connect access, the instance was configured with an IAM role (`EC2-SSM-Role`) and accessed through **AWS Systems Manager Session Manager**.
+
+## Objectives
+- Launch an Ubuntu EC2 instance and configure browser-based remote access using IAM and Systems Manager.
+- Install and verify Docker Engine and Docker Compose, then test with the official `hello-world` image.
+- Build a Node.js/Express application with a non-root `Dockerfile` based on `node:26-alpine`.
+- Run the container, expose port `3000`, and verify the `/health` endpoint, logs, and browser output.
+- Push versioned image tags (`v1` and `latest`) to Docker Hub.
+- Deploy a multi-container Node.js + MySQL 8.4 stack using Docker Compose with health checks, a bridge network, and a named volume.
+- Verify service health, database connectivity, logs, and data persistence across container recreation.
+
+## Tech Stack
+- **AWS:** Amazon EC2 (`t3.micro`), Default VPC (`ap-south-1`), IAM, Systems Manager Session Manager (SSM Agent `3.3.4793.0`)
+- **OS:** Ubuntu `26.04.1 LTS` (`resolute`)
+- **Containers:** Docker Engine `29.10.2` (build `57d3ebd`), Docker Compose `v5.8.1`, Docker Hub
+- **Application & Database:** Node.js `26` (`v26.15.1` runtime), Express, MySQL `8.4.13`
+
+## Architecture
+```text
+Operator / Browser
+   |                             |
+   | SSM over HTTPS              | HTTP :3000
+   v                             v
++-------------------------------------------------------------+
+| AWS Region: ap-south-1 (Mumbai)                             |
+| Default VPC: vpc-055efadc90488fe4                           |
+|                                                             |
+|  Amazon EC2: a11-dockers-ec2 (t3.micro, ap-south-1b)        |
+|  Ubuntu 26.04.1 LTS | IAM Role: EC2-SSM-Role                |
+|                                                             |
+|  +-----------------------+       +-----------------------+  |
+|  | Docker App Container  |       | MySQL Container       |  |
+|  | a11-compose-web       | ----> | a11-mysql             |  |
+|  | Node.js 26 + Express  |bridge | MySQL 8.4.13          |  |
+|  | Port 3000 -> 3000     |network| Internal port 3306    |  |
+|  | a11-compose-app:v1    |       | Volume: mysql_data    |  |
+|  +-----------------------+       +-----------------------+  |
++-------------------------------------------------------------+
+                               |
+                               v
+         Docker Hub: yashsutar005/a11-node-app (v1, latest)
+```
+
+## AWS & Environment Setup
+| Component | Value |
+|---|---|
+| Region / VPC | Asia Pacific (Mumbai), `ap-south-1` / `vpc-055efadc90488fe4` |
+| EC2 Instance | `a11-dockers-ec2` (`i-0a5ac2effa181f523`), `t3.micro`, `ap-south-1b` |
+| IP Addresses | Private: `172.31.1.9` / Public (at capture): `3.108.58.199` |
+| Status Checks | `3/3` checks passed |
+| IAM Role | `EC2-SSM-Role` (trusted service: `ec2.amazonaws.com`, action: `sts:AssumeRole`) |
+| IAM Policy | `AmazonSSMManagedInstanceCore` (AWS managed) |
+| Remote Access | SSM Fleet Manager `Online` (Agent `3.3.4793.0`) + Session Manager terminal |
+| App Endpoint | `http://3.108.58.199:3000` (at capture time) |
+
+## Part 1: Docker Installation & Verification
+Installed Docker from Ubuntu packages, enabled the service, validated daemon connectivity with `hello-world`, and checked installed versions:
+
+```bash
+sudo apt update
+sudo apt install -y docker.io
+sudo systemctl enable --now docker
+docker run hello-world
+docker --version && docker compose version && docker ps -a
+```
+
+- `hello-world` pulled from Docker Hub, printed `"Hello from Docker!"`, and exited with status `0`.
+- Reported versions: Docker `29.10.2` (build `57d3ebd`) and Docker Compose `v5.8.1`.
+
+## Part 2: Single-Container Node.js App & Dockerfile
+Created `single-app/` containing `.dockerignore`, `Dockerfile`, `package.json`, and `server.js`.
+
+### Dockerfile Summary
+```dockerfile
+FROM node:26-alpine
+WORKDIR /usr/src/app
+COPY package.json ./
+RUN npm install --omit=dev
+COPY server.js ./
+RUN chown -R node:node /usr/src/app
+USER node
+EXPOSE 3000
+CMD ["npm", "start"]
+```
+Key practices: lightweight `node:26-alpine` base image, copying `package.json` before source code for layer caching, installing production dependencies only (`--omit=dev`), and running as the built-in non-root `node` user.
+
+### Build, Run & Verify
+```bash
+docker build -t a11-node-app:v1 .
+docker images
+docker run -d --name a11-web -p 3000:3000 a11-node-app:v1
+docker ps
+curl -i http://localhost:3000/health
+docker logs a11-web
+```
+
+- BuildKit finished `11/11` steps (`a11-node-app:v1`, ID `cdb32af53664`, `66.9 MB` content size / `276 MB` disk usage).
+- `GET /health` returned `HTTP/1.1 200 OK` with JSON containing `status: "ok"`, container ID (`27c493a119e6`), `nodeVersion: "v26.15.1"`, and a UTC timestamp.
+- Browser check at `http://3.108.58.199:3000` displayed **"AWS Assignment 11: Dockerized Node.js App"** and confirmed execution inside a container.
+
+## Part 3: Docker Hub Publication
+| Property | Value |
+|---|---|
+| Username / Repository | `yashsutar005` / `a11-node-app` |
+| Repository URL | `https://hub.docker.com/r/yashsutar005/a11-node-app` |
+| Tags Pushed | `v1`, `latest` |
+| Platform / Size | `linux/amd64` / `63.81 MB` (compressed) |
+| Digest | `sha256:cdb32af5366468e2a2b2fe34ec97a1a33d5021cfcbe418a5bc9d8f6c71e176d7` |
+
+```bash
+# Authenticate using a Personal Access Token (PAT) at the password prompt
+docker login --username yashsutar005
+docker tag a11-node-app:v1 yashsutar005/a11-node-app:v1
+docker tag a11-node-app:v1 yashsutar005/a11-node-app:latest
+docker push yashsutar005/a11-node-app:v1
+docker push yashsutar005/a11-node-app:latest
+```
+
+Both tags appeared on the Docker Hub Tags page with matching digest prefix `9731aabd1a0a` and compressed size `63.81 MB`.
+
+## Part 4: Multi-Container Deployment (Docker Compose)
+Created `compose-app/` with `docker-compose.yml`, `.env` (excluded from Git), `.env.example`, and an `app/` subdirectory.
+
+### Service Design
+| Component | Configuration |
+|---|---|
+| `app` (`a11-compose-web`) | Built from `./app/Dockerfile` (`a11-compose-app:v1`), port `3000:3000`, `restart: unless-stopped`, waits on `db` (`condition: service_healthy`) |
+| `db` (`a11-mysql`) | Image `mysql:8.4` (`8.4.13` in logs), DB `a11_app_db`, user `a11user`, `restart: unless-stopped`, internal port `3306` only (not host-published) |
+| Memory Tuning | `--performance-schema=OFF` and `--innodb-buffer-pool-size=128M` for `t3.micro` (1 GiB RAM) |
+| Health Check | MySQL `SELECT 1` test (`interval: 10s`, `timeout: 5s`, `retries: 10`, `start_period: 30s`) |
+| Network | Custom bridge network `a11-network` (`compose-app_a11-network`) |
+| Persistent Volume | Named volume `mysql_data` (`compose-app_mysql_data`) mounted at `/var/lib/mysql` |
+
+### Deploy, Verify & Test Persistence
+```bash
+# Start stack and inspect services, volume, and network
+docker compose up -d
+docker compose ps
+docker volume ls && docker network ls
+
+# Check health endpoint and container logs
+curl -i http://localhost:3000/health
+docker compose logs --tail=25
+
+# Recreate containers and network to verify persistence
+docker compose down && docker compose up -d
+curl -s http://localhost:3000/api/items
+```
+
+- `docker compose ps` confirmed `a11-compose-web` was `Up` on port `3000` and `a11-mysql` was `Up (healthy)`.
+- Initial `/health` check returned `HTTP/1.1 200 OK` with `database: connected`, `itemCount: 2`, and `nodeVersion: v26.15.1`.
+- Logs confirmed Express initialized the database and listened on `0.0.0.0:3000`, and MySQL `8.4.13` became ready on port `3306`.
+- After adding a note in the browser (`"Persistence test from browser"`) and running `docker compose down && docker compose up -d`, both `/api/items` and a direct `SELECT * FROM items;` query in `a11-mysql` still returned all 3 records.
+
+## Security Notes, Limitations & Cleanup
+- **Secrets:** Keep `.env`, credentials, and tokens out of Git; commit only `.env.example`. `docker login` warned that credentials were stored unencrypted in `/home/ubuntu/.docker/config.json`—configure a credential helper for production use.
+- **Transport & Access:** Apps were tested over HTTP (no TLS/domain/reverse proxy). The screenshot set does not capture a complete Security Group inbound-rule view for TCP port `3000`, so the source CIDR is not independently evidenced in the report.
+- **Scope & Sizing:** Built as a learning environment on a `t3.micro` (limited RAM shown in `free -h`). Only `yashsutar005/a11-node-app` was pushed to Docker Hub; `a11-compose-app:v1` was built locally only. Data persistence across `down`/`up` was verified, not database backup/restore or load testing.
+- **Cleanup:** Uploaded screenshots do not prove post-lab deletion. After archiving deliverables, terminate `a11-dockers-ec2`, verify deletion of its EBS root volume, release any unused Elastic IP, remove only assignment-specific Security Groups and `EC2-SSM-Role`, and remove unused Docker resources if keeping the host.
+
+## Project Structure & Evidence Screenshots
+```text
+Assignment-11-Docker-Containerization/
+├── README.md
+├── Yash Sutar AWS Assignment 11.pdf
+├── single-app/
+│   ├── .dockerignore
+│   ├── Dockerfile
+│   ├── package.json
+│   └── server.js
+├── compose-app/
+│   ├── .env.example
+│   ├── docker-compose.yml
+│   └── app/
+└── screenshots/
+    ├── A11-01-IAM-Role-Permissions.png
+    └── ... (18 screenshots through A11-18)
+```
+
+| Screenshot | Evidence |
+|---|---|
+| `A11-01-IAM-Role-Permissions.png` | `EC2-SSM-Role` created with `AmazonSSMManagedInstanceCore` attached |
+| `A11-02-IAM-Role-Trust-Policy.png` | IAM trust policy allowing `ec2.amazonaws.com` to assume the role |
+| `A11-03-EC2-Instance-Ready.png` | `a11-dockers-ec2` running with `3/3` status checks passed |
+| `A11-04-SSM-Fleet-Manager-Online.png` | Managed node `Online` in Fleet Manager (Agent `3.3.4793.0`) |
+| `A11-05-SSM-Session-Connected.png` | Session Manager terminal connected (`Ubuntu 26.04.1 LTS`) |
+| `A11-06-Docker-Installation-HelloWorld.png` | `hello-world` container output confirming Docker installation |
+| `A11-07-Docker-Version-And-Service.png` | Docker `29.10.2`, Compose `v5.8.1`, and `docker ps -a` output |
+| `A11-08-App-And-Dockerfile.png` | `single-app/` directory listing and commented `Dockerfile` |
+| `A11-09-Docker-Build-Image.png` | BuildKit build (`11/11`) and `docker images` output for `a11-node-app:v1` |
+| `A11-10-Container-Running-And-Logs.png` | `a11-web` running, HTTP `200` `/health` check, and logs |
+| `A11-11-Browser-Web-App-Output.png` | Standalone Node.js app accessed via browser on port `3000` |
+| `A11-12-DockerHub-Login-Tag-Push.png` | Docker Hub login, tagging, and push of `v1` and `latest` |
+| `A11-13-DockerHub-Repository-Tags.png` | Docker Hub Tags page showing `v1` and `latest` (`63.81 MB`) |
+| `A11-14-Compose-Files-And-Yaml.png` | `compose-app/` files and `docker-compose.yml` definition |
+| `A11-15-Compose-Up-And-Status.png` | `docker compose ps` (`healthy`), volume, network, and `free -h` |
+| `A11-16-Compose-Logs-And-Health.png` | Compose `/health` response (`database: connected`) and startup logs |
+| `A11-17-Compose-Browser-App.png` | Multi-container browser UI showing MySQL `8.4` connected and 3 items |
+| `A11-18-Compose-Data-Persistence.png` | Data retained after `docker compose down && docker compose up -d` |
+
+## Key Learnings
+- Systems Manager Session Manager enables browser-based EC2 administration without opening inbound SSH when local networks block port `22`.
+- Using lightweight base images (`node:26-alpine`), dependency-layer caching, and a non-root user (`USER node`) improves build efficiency and container security.
+- Docker Hub image tags (`v1`, `latest`) share layer digests for reproducible distribution across hosts.
+- Docker Compose coordinates multi-service startup with health checks (`service_healthy`), isolates database traffic on a private bridge network, and preserves state across container recreation via named volumes.
+- Running MySQL alongside Node.js on a `t3.micro` requires tuning memory settings and cleaning up temporary cloud resources afterward.
+
+## References
+- [Docker Hub Repository (`yashsutar005/a11-node-app`)](https://hub.docker.com/r/yashsutar005/a11-node-app)
+- [Docker Get Started](https://docs.docker.com/get-started/)
+- [Docker Compose Documentation](https://docs.docker.com/compose/)
+- [Dockerfile Reference](https://docs.docker.com/engine/reference/builder/)
+- [AWS Systems Manager Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html)
+- [AWS EC2 IAM Roles](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/iam-roles-for-amazon-ec2.html)
