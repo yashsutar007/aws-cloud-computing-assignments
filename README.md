@@ -1657,3 +1657,124 @@ Assignment-11-Docker-Containerization/
 - [Dockerfile Reference](https://docs.docker.com/engine/reference/builder/)
 - [AWS Systems Manager Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager.html)
 - [AWS EC2 IAM Roles](https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/iam-roles-for-amazon-ec2.html)
+
+
+
+# ASSIGNMENT 12 - Amazon ECS Deployment
+
+## Overview
+
+This assignment demonstrates deploying a Dockerized Node.js web application using Amazon ECS with AWS Fargate. The application image from Assignment 11 was reused and integrated with an Application Load Balancer (ALB) for public access.
+
+ECS Service Auto Scaling was configured using CPU utilization, and application logs were monitored through Amazon CloudWatch.
+
+## Objectives
+
+- Create an ECS cluster using AWS Fargate.
+- Configure IAM Task Execution Role.
+- Create an ECS Task Definition using Docker Hub image.
+- Deploy an ECS Service.
+- Integrate Application Load Balancer and Target Group.
+- Configure ECS Service Auto Scaling.
+- Verify application access and CloudWatch logs.
+
+## AWS Services Used
+
+- Amazon ECS and AWS Fargate
+- AWS IAM
+- Application Load Balancer
+- Target Groups and Security Groups
+- Amazon CloudWatch
+- Application Auto Scaling
+- Docker Hub
+
+## Architecture
+
+```text
+          Internet
+             |
+             v
+      Application Load
+         Balancer
+             |
+             v
+        Target Group
+        Port 3000
+             |
+             v
+       Amazon ECS
+        Fargate
+             |
+             v
+      Node.js Container
+             |
+             v
+      CloudWatch Logs
+
+   Auto Scaling: CPU 60%
+   Minimum Tasks: 1
+   Maximum Tasks: 2
+```
+
+## Configuration Summary
+
+| Component | Configuration |
+|---|---|
+| Region | ap-south-1 (Mumbai) |
+| ECS Cluster | a12-docker-ecs-cluster |
+| Task Definition | a12-node-task:1 |
+| ECS Service | a12-node-service |
+| Compute | AWS Fargate |
+| Container | a12-node-container |
+| CPU / Memory | 256 units / 512 MiB |
+| Container Port | 3000 |
+| Load Balancer | a12-node-alb |
+| Target Group | a12-node-tg |
+| Docker Image | yashsutar005/a11-node-app:latest |
+| Auto Scaling Target | 60% CPU |
+| Task Range | 1–2 |
+
+## Verification
+
+- ECS cluster successfully created.
+- Task Definition registered and active.
+- ECS Service successfully deployed.
+- Fargate task reached RUNNING status.
+- Target Group reported Healthy.
+- Application successfully accessed through ALB DNS.
+- Container HTTP requests recorded in CloudWatch Logs.
+- CPU-based target-tracking Auto Scaling policy became Active.
+
+Auto Scaling configuration was verified; an actual scaling event was not demonstrated.
+
+## Project Structure
+
+```text
+Assignment-12-Amazon-ECS-Deployment/
+│
+├── Assignment_12_Amazon_ECS_Deployment_Report.pdf
+├── Assignment_12_Amazon_ECS_Deployment_Report.docx
+├── a12-task-definition.json
+└── screenshots/
+```
+
+## Key Learnings
+
+- Container orchestration using Amazon ECS.
+- Serverless container deployment using Fargate.
+- ECS Task Definitions and Services.
+- Application Load Balancer integration.
+- IAM permissions and Security Group referencing.
+- CPU-based Auto Scaling.
+- CloudWatch container log monitoring.
+
+## References
+
+- [Amazon ECS Documentation](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/getting-started.html)
+- [ECS Task Definitions](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/create-task-definition.html)
+- [AWS Fargate](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/AWS_Fargate.html)
+- [ECS Service Auto Scaling](https://docs.aws.amazon.com/AmazonECS/latest/developerguide/service-auto-scaling.html)
+
+## Conclusion
+
+Successfully deployed a Dockerized Node.js application using Amazon ECS and AWS Fargate. Integrated an Application Load Balancer, configured target-tracking Auto Scaling, and verified application accessibility and CloudWatch logging.
